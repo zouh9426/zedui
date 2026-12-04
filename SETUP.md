@@ -19,4 +19,6 @@ python3 <zedui-skill>/scripts/doctor.py --project-root <project> \
   --skill-home ui-ux-pro-max=<actual-install>
 ```
 
+旧桥接项目可加 `--tokens-css <path>`，指定项目实际加载的生成 CSS，支持相对于 `--project-root` 的路径和绝对路径。省略时自动查找该规范作用域内的桥接生成 CSS，并继续检查旧桥接的传统 `tokens.css` 路径。
+
 升级时先在临时目录核对上游版本、技能名称、必要资源及实际可执行入口，再替换本宿主的旧安装。检查同名影子安装和跨宿主链接。新项目需要出稿时确认宿主图像生成与预览能力。已有项目先识别实际设计规范和 token 来源。运行浏览器、注册工具、组件安装和项目改动遵从宿主及项目权限。

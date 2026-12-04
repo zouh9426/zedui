@@ -19,4 +19,6 @@ python3 <zedui-skill>/scripts/doctor.py --project-root <project> \
   --skill-home ui-ux-pro-max=<actual-install>
 ```
 
+For a legacy bridge project, add `--tokens-css <path>` to verify the generated CSS the project loads. The path may be absolute or relative to `--project-root`. Without it, doctor discovers generated bridge CSS in the design scope and continues to check the conventional `tokens.css` path in bridge projects.
+
 Stage and verify the upstream version, skill name, required resources and runnable entries before replacing an install. Check for same-name copies and cross-host links. Verify image generation and preview capability when the task needs exploration. Read the existing design and theme ownership before modifying an established project. Browser, registry, installation and project changes follow the host and project permissions.

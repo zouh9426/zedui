@@ -27,7 +27,7 @@ When approved changes affect tokens or derived blocks are stale, run the existin
 python3 <zedui-skill>/scripts/uupm_to_design.py --from-design DESIGN.md --tokens-css <existing-token-css>
 ```
 
-The frontmatter is the editable token layer. The generated body tables and CSS are derived. If markers were damaged or are absent in a legacy file, first reconstruct the exact four generated boundaries from a known-good revision or recoverable layout around the existing blocks. Preserve manual sections. If the boundary cannot be identified unambiguously, report it and retain the existing document. After synchronization, run doctor against the target project. Existing `uupm_to_design.py` and `token_lint.py` CLI contracts remain available for legacy projects.
+The frontmatter is the editable token layer. The generated body tables and CSS are derived. If markers were damaged or are absent in a legacy file, first reconstruct the exact four generated boundaries from a known-good revision or recoverable layout around the existing blocks. Preserve manual sections. If the boundary cannot be identified unambiguously, report it and retain the existing document. After synchronization, run doctor against the target project with `--tokens-css` pointing at the CSS file the project actually loads. Doctor paths are relative to `--project-root` or absolute. Existing `uupm_to_design.py` and `token_lint.py` CLI contracts remain available for legacy projects.
 
 ## Close the loop
 

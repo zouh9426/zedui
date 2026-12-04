@@ -52,7 +52,8 @@ import json
 import os
 import re
 import sys
-import tempfile
+
+from bridge_files import output_state, write_outputs
 
 DEFAULT_ROUNDED = "0px,4px,8px,12px,16px,24px"
 DEFAULT_TYPE_SCALE = "12px,14px,16px,20px,24px,32px,40px,48px,64px"
@@ -468,27 +469,33 @@ def splice_generated_blocks(text, blocks):
 
     Only the text between the start/end markers is touched; everything else —
     including ## Components and all strategy prose — is preserved byte-for-byte.
-    Raises ValueError when a marker pair is missing (pre-0.4 format).
+    Raises ValueError when marker boundaries cannot be identified safely.
     """
-    lines = text.splitlines()
+    lines = text.splitlines(keepends=True)
+    markers = [line.rstrip("\r\n") for line in lines]
+    ranges = []
+    recovery = "Restore the exact marker boundaries from a known-good revision before re-syncing."
     for name in GENERATED_BLOCKS:
         if name not in blocks:
             continue
         start_m = _marker(name, "start")
         end_m = _marker(name, "end")
-        try:
-            si = lines.index(start_m)
-            ei = lines.index(end_m)
-        except ValueError:
+        if start_m not in markers or end_m not in markers:
             raise ValueError(
                 "generated block markers for '%s' not found in the DESIGN.md body. "
-                "This file predates the zedui-design-schema-v1 marker format: "
-                "regenerate it from the UUPM JSON with --force (then edit the "
-                "frontmatter only), or add the marker pairs manually." % name)
-        if ei <= si:
-            raise ValueError("generated block '%s' end marker precedes start marker" % name)
-        lines[si + 1:ei] = blocks[name]
-    return "\n".join(lines) + "\n"
+                "%s" % (name, recovery))
+        start, end = markers.index(start_m), markers.index(end_m)
+        if markers.count(start_m) != 1 or markers.count(end_m) != 1 or end <= start:
+            raise ValueError("generated block '%s' has invalid marker boundaries. %s" % (name, recovery))
+        ranges.append((start, end, name))
+
+    ranges.sort()
+    if any(left[1] >= right[0] for left, right in zip(ranges, ranges[1:])):
+        raise ValueError("generated block markers overlap. %s" % recovery)
+    for start, end, name in reversed(ranges):
+        newline = lines[start][len(markers[start]):]
+        lines[start + 1:end] = [line + newline for line in blocks[name]]
+    return "".join(lines)
 
 
 # --- dials ------------------------------------------------------------------
@@ -876,28 +883,6 @@ def parse_design_frontmatter(text):
     return root
 
 
-def write_atomic(path, content):
-    """Write content to path atomically (temp file + os.replace).
-
-    Creates the parent directory on demand, so a --tokens-css target inside a
-    not-yet-existing directory succeeds instead of raising a bare traceback.
-    A crash mid-write never leaves a truncated file behind.
-    """
-    parent = os.path.dirname(path) or "."
-    os.makedirs(parent, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".zedui-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 # --------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------
@@ -965,9 +950,10 @@ def main(argv=None):
             _fail("--from-design reads DESIGN.md instead of a UUPM JSON; "
                   "positional INPUT must be omitted")
         try:
-            with open(args.from_design, "r", encoding="utf-8") as fh:
+            design_state = output_state(args.from_design)
+            with open(args.from_design, "r", encoding="utf-8", newline="") as fh:
                 design_text = fh.read()
-        except OSError as e:
+        except (OSError, ValueError) as e:
             _fail("cannot read DESIGN.md: %s" % e)
         try:
             fm = parse_design_frontmatter(design_text)
@@ -1003,11 +989,11 @@ def main(argv=None):
             )
         except ValueError as e:
             _fail(str(e))
-        # Both outputs are fully built before anything is written; each write
-        # is atomic, so a failure here can never leave a truncated file.
-        if new_text != design_text:
-            write_atomic(args.from_design, new_text)
-        write_atomic(args.tokens_css, css)
+        try:
+            write_outputs(args.from_design, new_text if new_text != design_text else None,
+                           design_state, args.tokens_css, css)
+        except (OSError, ValueError) as e:
+            _fail("cannot synchronize bridge outputs: %s" % e)
         return
 
     if args.output is None:
@@ -1074,13 +1060,13 @@ def main(argv=None):
     except ValueError as e:
         _fail(str(e))
 
-    if os.path.exists(args.output) and not args.force:
-        _fail("output file already exists: %s (use --force to overwrite)" % args.output)
-
-    # Everything is built and validated above; writes are atomic per file.
-    write_atomic(args.output, document)
-    if css is not None:
-        write_atomic(args.tokens_css, css)
+    try:
+        design_state = output_state(args.output)
+        if design_state is not None and not args.force:
+            _fail("output file already exists: %s (use --force to overwrite)" % args.output)
+        write_outputs(args.output, document, design_state, args.tokens_css, css)
+    except (OSError, ValueError) as e:
+        _fail("cannot write bridge outputs: %s" % e)
 
 
 if __name__ == "__main__":

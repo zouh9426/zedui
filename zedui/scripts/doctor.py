@@ -47,12 +47,14 @@ shared bridge contract probe is a critical failure.
 Pure standard library (stdlib only). Python 3.8+.
 
 Usage:
-    doctor.py [--project-root PATH] [--skill-home SKILL=PATH ...]
+    doctor.py [--project-root PATH] [--tokens-css PATH] [--skill-home SKILL=PATH ...]
 
     --project-root   project root to health-check (default: current
                      directory). Used for the project-level skill installs
                      (.agents/.kimi-code/.claude/.codex under it) and for the
                      DESIGN.md / tokens.css sync check.
+    --tokens-css     exact legacy bridge CSS file to verify, relative to
+                     --project-root or absolute. Missing or wrong files fail.
     --skill-home     authoritative install path for one skill, e.g.
                      ``--skill-home impeccable=/path/to/impeccable``.
                      Repeatable; the optional shadcn and logo-design are also accepted.
@@ -80,6 +82,8 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import uupm_to_design as utd  # noqa: E402  (bridge script in the same scripts/)
+from bridge_files import same_output_file  # noqa: E402
+from token_lint import DEFAULT_PRUNE_DIRS  # noqa: E402
 
 TESTED_IMPECCABLE_VERSION = "4.0.4"
 TESTED_IMPECCABLE_CLI_VERSION = "4.13.1"
@@ -106,7 +110,7 @@ UUPM_PROBE_ARGS = (
 )
 UUPM_PROBE_TIMEOUT = 30
 
-ZEDUI_SCRIPTS = ("uupm_to_design.py", "token_lint.py")
+ZEDUI_SCRIPTS = ("uupm_to_design.py", "token_lint.py", "bridge_files.py")
 
 SKILL_NAMES = ("ui-ux-pro-max", "design-taste-frontend", "interface-design",
                "impeccable", "zedui")
@@ -259,6 +263,30 @@ def _resolve_impeccable_launcher(imp):
     return path if os.path.isfile(path) else None
 
 
+def _detector_probe_result(proc):
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        report = None
+    findings = report.get("results") if isinstance(report, dict) else report
+    valid_findings = isinstance(findings, list) and all(isinstance(item, dict) for item in findings)
+    if proc.returncode not in (0, 2):
+        if proc.returncode == 1 and valid_findings and findings:
+            return False, "exited 1 (partial scan returned %d diagnostics)" % len(findings)
+        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        return False, "exited %d%s" % (
+            proc.returncode, " (%s)" % detail[0][:160] if detail else "")
+    if isinstance(report, dict) and "results" in report and report.get("executionSuccessful") is not True:
+        return False, "detector reported an unsuccessful scan"
+    if not valid_findings:
+        return False, "expected a findings array or a detector results object"
+    has_primary = any(item.get("advisory") is not True and item.get("severity") != "advisory"
+                      for item in findings)
+    if has_primary != (proc.returncode == 2):
+        return False, "detector result does not match exit status %d" % proc.returncode
+    return True, "returned findings JSON"
+
+
 def _probe_impeccable_launcher(launcher):
     """Exercise the installed CLI offline in a fresh project."""
     env = dict(os.environ, IMPECCABLE_LAUNCHER_PROBE="1")
@@ -267,8 +295,7 @@ def _probe_impeccable_launcher(launcher):
         with open(os.path.join(td, target), "w", encoding="utf-8") as fh:
             fh.write('<!doctype html><html lang="en"><title>Doctor</title>'
                      '<h1>Dependency probe</h1></html>\n')
-        for verb, flag, expected in (("context", "--target", (0,)),
-                                     ("detect", "--json", (0, 2))):
+        for verb, flag in (("context", "--target"), ("detect", "--json")):
             try:
                 proc = subprocess.run(
                     [launcher, verb, flag, target], cwd=td, env=env,
@@ -276,32 +303,16 @@ def _probe_impeccable_launcher(launcher):
             except (OSError, subprocess.TimeoutExpired) as e:
                 yield verb, False, str(e)
                 continue
-            if proc.returncode not in expected:
+            if verb == "detect":
+                ok, detail = _detector_probe_result(proc)
+                yield verb, ok, detail
+            elif proc.returncode != 0:
                 detail = (proc.stderr or proc.stdout).strip().splitlines()
                 yield verb, False, "exited %d%s" % (
                     proc.returncode, " (%s)" % detail[0][:160] if detail else "")
-                continue
-            if verb == "context":
+            else:
                 ok = "RESOLVED_CONTEXT:" in proc.stdout and target in proc.stdout
                 yield verb, ok, "resolved the probe target" if ok else "missing resolved context"
-                continue
-            try:
-                report = json.loads(proc.stdout)
-            except ValueError:
-                report = None
-            if isinstance(report, dict) and "results" in report:
-                if report.get("executionSuccessful") is not True:
-                    yield verb, False, "detector reported an unsuccessful scan"
-                    continue
-                findings = report["results"]
-            else:
-                findings = report
-            if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
-                yield verb, False, "expected a findings array or a detector results object"
-            elif bool(findings) != (proc.returncode == 2):
-                yield verb, False, "detector result does not match exit status %d" % proc.returncode
-            else:
-                yield verb, True, "returned findings JSON"
 
 
 def _resolve_detector(imp):
@@ -415,16 +426,21 @@ def _probe_uupm_contract(search_py):
 
 def _is_bridge_css(path):
     """Recognize legacy CSS even when a document's body markers are missing."""
+    if not os.path.isfile(path):
+        return False
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            return "uupm_to_design.py --from-design" in fh.read(1024)
+            header = fh.read(1024)
+            return ("GENERATED FILE — DO NOT EDIT BY HAND." in header
+                    and "uupm_to_design.py --from-design" in header)
     except (OSError, UnicodeError):
         return False
 
 
 def _find_tokens_css(project_root):
-    """Find token CSS within this DESIGN.md scope, excluding nested designs."""
-    found = []
+    """Find bridge outputs plus the conventional legacy name as a fallback."""
+    generated = []
+    conventional = []
     visited = set()
     for dirpath, dirnames, filenames in os.walk(project_root, followlinks=False):
         if dirpath != project_root and "DESIGN.md" in filenames:
@@ -436,11 +452,16 @@ def _find_tokens_css(project_root):
                 dirnames[:] = []
                 continue
             visited.add(key)
-        dirnames[:] = [d for d in dirnames if d not in (".git", "node_modules")]
-        for f in filenames:
-            if f == "tokens.css":
-                found.append(os.path.join(dirpath, f))
-    return found
+        dirnames[:] = sorted(d for d in dirnames if d not in DEFAULT_PRUNE_DIRS)
+        for name in sorted(filenames):
+            if not name.lower().endswith(".css"):
+                continue
+            path = os.path.join(dirpath, name)
+            if _is_bridge_css(path):
+                generated.append(path)
+            elif name == "tokens.css":
+                conventional.append(path)
+    return generated, conventional
 
 
 def _has_legacy_type_scale(design_text):
@@ -454,24 +475,41 @@ def _has_legacy_type_scale(design_text):
     )
 
 
-def _check_project_design(project_root, emit):
+def _check_project_design(project_root, emit, tokens_css=None):
     design_path = os.path.join(project_root, "DESIGN.md")
     if not os.path.isfile(design_path):
+        if tokens_css is not None:
+            emit("fail", "--tokens-css requires a DESIGN.md in the project root")
+            return False
         emit("skip", "no DESIGN.md in project root - project check skipped")
         return True
     try:
-        with open(design_path, "r", encoding="utf-8") as fh:
+        with open(design_path, "r", encoding="utf-8", newline="") as fh:
             design_text = fh.read()
     except (OSError, UnicodeError) as e:
         emit("fail", "cannot read %s: %s" % (design_path, e))
         return False
 
     markers = GENERATED_MARKER_RE.findall(design_text)
-    tokens_list = _find_tokens_css(project_root)
-    bridge_css = [path for path in tokens_list if _is_bridge_css(path)]
+    if tokens_css is not None:
+        css_path = os.path.abspath(os.path.join(project_root, tokens_css))
+        if not os.path.isfile(css_path):
+            emit("fail", "--tokens-css path is not a file: %s" % css_path)
+            return False
+        try:
+            aliases_design = same_output_file(design_path, css_path)
+        except OSError as error:
+            emit("fail", "cannot compare --tokens-css and DESIGN.md: %s" % error)
+            return False
+        if aliases_design or not _is_bridge_css(css_path):
+            emit("fail", "--tokens-css must point to a separate ZedUI-generated CSS file: %s" % css_path)
+            return False
+        return _check_bridge_sync(design_path, design_text, markers, [css_path], emit)
+
+    bridge_css, tokens_list = _find_tokens_css(project_root)
     if markers or bridge_css or _has_legacy_type_scale(design_text):
         return _check_bridge_sync(design_path, design_text, markers,
-                                  bridge_css or tokens_list, emit)
+                                  bridge_css + tokens_list, emit)
 
     lines = design_text.strip().splitlines()
     if not lines:
@@ -539,8 +577,8 @@ def _check_bridge_sync(design_path, design_text, markers, tokens_list, emit):
                 critical_fail = True
 
     if not tokens_list:
-        emit("warn", "no tokens.css found under the project root - "
-             "token layer not generated (run uupm_to_design.py --tokens-css)")
+        emit("warn", "no generated token CSS found under the project root - "
+             "pass --tokens-css with the project's actual generated CSS path")
     else:
         for tf in tokens_list:
             if fm is None:
@@ -595,6 +633,8 @@ def main(argv=None):
     )
     parser.add_argument("--project-root", default=None, metavar="PATH",
                         help="project root to check (default: current directory)")
+    parser.add_argument("--tokens-css", metavar="PATH",
+                        help="verify this legacy bridge CSS file (relative to project root or absolute)")
     parser.add_argument("--skill-home", action="append", default=[],
                         metavar="SKILL=PATH", dest="skill_home",
                         help="authoritative install path for one skill "
@@ -787,7 +827,8 @@ def main(argv=None):
     # ---- [6/6] project DESIGN.md sync -----------------------------------------
     print("")
     print("[6/6] Project DESIGN.md")
-    if not _check_project_design(project_root, lambda status, message: emit(6, status, message)):
+    if not _check_project_design(project_root, lambda status, message: emit(6, status, message),
+                                 tokens_css=args.tokens_css):
         critical_fail = True
 
     # ---- summary ---------------------------------------------------------------

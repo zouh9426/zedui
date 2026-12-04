@@ -10,7 +10,7 @@
 
 | 上游 skill | 版本 | 实测日期 | 关键接口契约 |
 |---|---|---|---|
-| impeccable（CLI） | `4.13.1`（引擎 `0.1.35`），兼容 `4.5.2` | 2026-12-04 | `scripts/impeccable context --target` 和 `detect --json`。检测退出 0 表示没有 finding，2 表示有 finding。旧版返回数组；新版公开协议使用 `executionSuccessful: true` 及 `results` 数组。体检已实跑 4.13.1 的 context 与 detect，回归测试覆盖两种结构，扫描失败与发现问题分开判断。 |
+| impeccable（CLI） | `4.13.1`（引擎 `0.1.35`），兼容 `4.5.2` | 2026-12-05 | `scripts/impeccable context --target` 和 `detect --json`。本机 4.13.1 可返回顶层数组，doctor 同时验证 `executionSuccessful` 与 `results` 对象形态。退出 0 允许 advisory，2 表示有主要发现，1 表示扫描失败，可能附带部分结果。 |
 | impeccable（旧版 Node.js 入口） | 实测基线 `4.0.4` | 2026-08-14 | `context.mjs` 每 session 只跑一次的协议（`CONTEXT_STALE` / `MANUAL_DETECTOR_REQUIRED` 等指令必须响应；有明确页面/组件时传 `--target <path>`）；critique 的 A/B 隔离子代理协议（Assessment A 先于 detector 结果完成，B 自跑 detector 与浏览器证据）；detector 公开入口 `scripts/detect.mjs`（`scripts/detector/detect-antipatterns.mjs` 为兼容 fallback）；`design-system-font / color / radius / font-size` 四条规则**不含 spacing**（间距字面值由 zedui `token_lint.py` 兜底） |
 | design-taste-frontend | 无版本号字段 | 2026-08-14 | Honesty rule（官方设计系统例外条款）。新版流程选用参考和素材，现有项目接入时沿用已选主题和组件。 |
 | interface-design | 无版本号字段 | 2026-08-14 | `.interface-design/system.md` 读写闭环（zedui 禁止其创建，沉淀落点为 DESIGN.md 的 `## Components` 节） |

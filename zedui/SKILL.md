@@ -18,7 +18,7 @@ Pick the first applicable route. Write a brief user-facing route summary when th
 | Logo only | [Logo](references/exploration.md#logo). Work with the brand brief and existing asset rules. Update consumers only within the requested scope. |
 | Review only | [Review](references/build-and-review.md#review). Collect evidence and report findings. |
 | DESIGN.md only, zedboot UI setup, or legacy Phase 0 delegation | [Design system](references/design-system.md). Extract the incumbent system, or explore for a greenfield system and write it after selection. Stop after the specification. |
-| Approved draft supplied or selected | Summarize the approved scope and capture it in [DESIGN.md](references/design-system.md). Go directly to [implementation](references/build-and-review.md). |
+| Approved draft supplied or selected | Capture the [approval handoff](references/exploration.md#approval-handoff) and durable decisions in [DESIGN.md](references/design-system.md). Go directly to [implementation](references/build-and-review.md). |
 | New product | Choose one representative screen. Run [visual exploration](references/exploration.md) and wait for selection. Reuse the existing approved mark or take the selected brand into the logo route. Write DESIGN.md before implementation and run full review. |
 | New Landing Page in an existing product | Explore 3–5 marketing directions within the shared brand. Use Taste for selected references. Write any approved durable marketing rules in the same DESIGN.md, then build and review. |
 | Substantial redesign | Inspect the incumbent rendered page and list the behavior and content to carry forward. Compare it with 3–5 new directions. Build and run full review after selection. |

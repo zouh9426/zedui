@@ -106,7 +106,7 @@ def _full_skill_tree(root, version=None, with_scripts=True):
                _fake_search_py_source())
         zed = dirs["zedui"]
         os.makedirs(os.path.join(zed, "scripts"), exist_ok=True)
-        for fn in ("uupm_to_design.py", "token_lint.py"):
+        for fn in ("uupm_to_design.py", "token_lint.py", "bridge_files.py"):
             shutil.copy2(os.path.join(SCRIPTS_DIR, fn),
                          os.path.join(zed, "scripts", fn))
     return dirs
@@ -326,6 +326,29 @@ class TestImpeccableLauncher(unittest.TestCase):
                 rc, out = self._check(context, (status, payload))
                 self.assertEqual(rc, 0, out)
                 self.assertIn("detect: returned findings JSON", out)
+
+    def test_detector_reports_advisories_without_primary_findings(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        advisory = {"rule": "design-system-color", "severity": "advisory", "advisory": True}
+        primary = {"rule": "low-contrast", "severity": "warning"}
+        for status, findings in ((0, [advisory]), (2, [advisory, primary])):
+            for report in (findings, {"executionSuccessful": True, "results": findings}):
+                with self.subTest(status=status, report=report):
+                    rc, out = self._check(context, (status, json.dumps(report)))
+                    self.assertEqual(rc, 0, out)
+                    self.assertIn("detect: returned findings JSON", out)
+
+    def test_detector_ignores_advisory_for_exit_status_consistency(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        rc, out = self._check(context, (2, '[{"severity":"advisory"}]'))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("does not match exit status 2", out)
+
+    def test_detector_partial_report_is_an_unsuccessful_scan(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        rc, out = self._check(context, (1, '[{"severity":"warning"}]'))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("exited 1 (partial scan returned 1 diagnostics)", out)
 
     def test_reported_scan_failure_is_not_a_clean_scan(self):
         context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
@@ -647,6 +670,47 @@ class TestProjectDesignSync(unittest.TestCase):
         self.assertIn("body generated blocks in sync with frontmatter", out)
         self.assertIn("%s in sync with DESIGN.md" % css, out)
         self.assertIn("impeccable contract: compatible", out)
+
+    def test_custom_generated_css_is_checked_with_default_and_explicit_path(self):
+        skill_root, proj_root, md, css = self._clean()
+        relative = os.path.join("assets", "theme.generated.css")
+        custom = os.path.join(proj_root, relative)
+        os.makedirs(os.path.dirname(custom))
+        os.replace(css, custom)
+        for flags in (None, ["--tokens-css", relative], ["--tokens-css", custom]):
+            with self.subTest(flags=flags):
+                rc, out = _run_doctor(proj_root, [skill_root], extra_args=flags)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("%s in sync with DESIGN.md" % custom, out)
+        _write(custom, _read(custom).replace("--accent: #F59E0B;", "--accent: #654321;"))
+        for flags in (None, ["--tokens-css", relative]):
+            with self.subTest(flags=flags):
+                rc, out = _run_doctor(proj_root, [skill_root], extra_args=flags)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("%s is out of sync" % custom, out)
+
+    def test_explicit_missing_or_non_bridge_css_fails(self):
+        skill_root, proj_root, md, css = self._clean()
+        other = os.path.join(proj_root, "theme.css")
+        _write(other, ":root { --background: white; }")
+        for path, error in (("absent.css", "path is not a file"),
+                            ("theme.css", "separate ZedUI-generated CSS"),
+                            ("DESIGN.md", "separate ZedUI-generated CSS")):
+            with self.subTest(path=path):
+                rc, out = _run_doctor(proj_root, [skill_root], extra_args=["--tokens-css", path])
+                self.assertEqual(rc, 1, out)
+                self.assertIn(error, out)
+
+    def test_discovered_custom_css_keeps_conventional_drift_check(self):
+        skill_root, proj_root, md, css = self._clean()
+        custom = os.path.join(proj_root, "theme.generated.css")
+        _write(custom, _read(css))
+        _write(css, ":root { --accent: #654321; }")
+        rc, out = _run_doctor(proj_root, [skill_root])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("%s is out of sync" % css, out)
+        rc, out = _run_doctor(proj_root, [skill_root], extra_args=["--tokens-css", custom])
+        self.assertEqual(rc, 0, out)
 
     def test_hand_edited_body_table_detected(self):
         skill_root, proj_root, md, css = self._clean()

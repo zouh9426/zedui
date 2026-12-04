@@ -6,7 +6,7 @@ ZedUI is a Web UI workflow. It carries project decisions through a root `DESIGN.
 
 | Task | Default path |
 |---|---|
-| New product, new landing page, major redesign | Generate 3–5 comparable image directions from one brief. Capture the user's selection, implement and review it. |
+| New product, new landing page, major redesign | Generate 3–5 comparable image directions from one brief. Record the approved scope and key states, then compare the implementation with the reference at the same viewport and test its interactions. |
 | New product screen | Inspect existing workflows and components. Explore when the screen introduces a new primary flow or visual language. |
 | Small component or local UI fix | Reuse or extend existing components and check affected interactions and states. |
 | Logo only, design system only, review only, or approved draft | Start at the requested stage. |

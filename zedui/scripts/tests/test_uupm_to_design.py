@@ -16,6 +16,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS_DIR = os.path.dirname(HERE)  # zedui/scripts/
@@ -815,6 +818,195 @@ class TestAtomicWriteAndForce(unittest.TestCase):
             self.assertEqual(rc, 0, se)
             self.assertNotEqual(_read(css), "OLD-CSS")
             self.assertIn("--accent: #F59E0B;", _read(css))
+
+    def test_generate_rejects_normalized_output_alias_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _write_json(tmp)
+            out = os.path.join(tmp, "DESIGN.md")
+            alias = os.path.join(tmp, ".", "DESIGN.md")
+            rc, _, err = run_script([src, "-o", out, "--tokens-css", alias,
+                                     "--marketing-dials", "2,5,7"])
+            self.assertEqual(rc, 1, err)
+            self.assertIn("must refer to different files", err)
+            self.assertFalse(os.path.exists(out))
+
+    def test_generate_rejects_one_output_as_other_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _write_json(tmp)
+            out = os.path.join(tmp, "DESIGN.md")
+            rc, _, err = run_script([src, "-o", out, "--tokens-css", os.path.join(out, "tokens.css"),
+                                     "--marketing-dials", "2,5,7"])
+            self.assertEqual(rc, 1, err)
+            self.assertIn("may be a parent directory", err)
+            self.assertFalse(os.path.lexists(out))
+
+    def test_sync_rejects_same_file_and_existing_link_aliases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = _gen_md(tmp)
+            original = _read(md)
+            aliases = [md]
+            for link, name in ((os.link, "hard.css"), (os.symlink, "sym.css")):
+                alias = os.path.join(tmp, name)
+                try:
+                    link(md, alias)
+                except OSError:
+                    continue
+                aliases.append(alias)
+            for path in aliases:
+                with self.subTest(path=path):
+                    rc, _, err = run_script(["--from-design", md, "--tokens-css", path])
+                    self.assertEqual(rc, 1, err)
+                    self.assertIn("must refer to different files", err)
+                    self.assertEqual(_read(md), original)
+
+    def test_directory_css_fails_without_publishing_new_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = _gen_md(tmp)
+            changed = _read(md).replace('accent: "#F59E0B"', 'accent: "#112233"', 1)
+            _write(md, changed)
+            css = os.path.join(tmp, "styles")
+            os.mkdir(css)
+            rc, _, err = run_script(["--from-design", md, "--tokens-css", css])
+            self.assertEqual(rc, 1, err)
+            self.assertIn("output must be a file", err)
+            self.assertEqual(_read(md), changed)
+            self.assertTrue(os.path.isdir(css))
+
+    def test_sync_restores_css_when_document_replacement_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = _gen_md(tmp)
+            changed = _read(md).replace('accent: "#F59E0B"', 'accent: "#112233"', 1)
+            _write(md, changed)
+            css = os.path.join(tmp, "custom.css")
+            replace = os.replace
+
+            def fail_document(source, destination):
+                if destination == md:
+                    self.assertIn("--accent: #112233;", _read(css))
+                    raise PermissionError("injected document replacement failure")
+                return replace(source, destination)
+
+            for original in ("original CSS", None):
+                with self.subTest(original=original):
+                    if original is not None:
+                        _write(css, original)
+                    else:
+                        os.unlink(css)
+                    err = StringIO()
+                    with patch.object(ud.os, "replace", side_effect=fail_document), redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as ctx:
+                            ud.main(["--from-design", md, "--tokens-css", css])
+                    self.assertEqual(ctx.exception.code, 1)
+                    self.assertIn("injected document replacement failure", err.getvalue())
+                    self.assertEqual(_read(md), changed)
+                    if original is None:
+                        self.assertFalse(os.path.lexists(css))
+                    else:
+                        self.assertEqual(_read(css), original)
+                    self.assertFalse(any(name.startswith(".zedui-") for name in os.listdir(tmp)))
+
+    def test_generate_removes_new_parent_dirs_after_failed_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _write_json(tmp)
+            out = os.path.join(tmp, "docs", "nested", "DESIGN.md")
+            css = os.path.join(tmp, "static", "nested", "tokens.css")
+            replace = os.replace
+
+            def fail_document(source, destination):
+                if destination == out:
+                    raise PermissionError("injected document replacement failure")
+                replace(source, destination)
+
+            with patch.object(ud.os, "replace", side_effect=fail_document), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    ud.main([src, "-o", out, "--tokens-css", css, "--marketing-dials", "2,5,7"])
+            self.assertFalse(os.path.exists(os.path.join(tmp, "docs")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "static")))
+
+    def test_sync_preserves_concurrent_css_and_leaves_document_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = _gen_md(tmp)
+            changed = _read(md).replace('accent: "#F59E0B"', 'accent: "#112233"', 1)
+            _write(md, changed)
+            for timing, error in (("after CSS", "immediately after replacement"),
+                                  ("before document", "during synchronization")):
+                with self.subTest(timing=timing), tempfile.TemporaryDirectory(dir=tmp) as css_root:
+                    css = os.path.join(css_root, "tokens.css")
+                    other = os.path.join(css_root, "other.css")
+                    _write(css, "original CSS")
+                    _write(other, "concurrent CSS")
+                    replace = os.replace
+
+                    def concurrent_css(source, destination):
+                        if timing == "before document" and destination == md and os.path.isfile(other):
+                            replace(other, css)
+                        replace(source, destination)
+                        if timing == "after CSS" and destination == css:
+                            replace(other, css)
+
+                    err = StringIO()
+                    with patch.object(ud.os, "replace", side_effect=concurrent_css), redirect_stderr(err):
+                        with self.assertRaises(SystemExit):
+                            ud.main(["--from-design", md, "--tokens-css", css])
+                    self.assertIn(error, err.getvalue())
+                    self.assertEqual(_read(md), changed)
+                    self.assertEqual(_read(css), "concurrent CSS")
+                    backup, = [name for name in os.listdir(css_root) if name.startswith(".zedui-")]
+                    self.assertEqual(_read(os.path.join(css_root, backup, "original")), "original CSS")
+
+    def test_sync_detects_linked_design_target_changed_after_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = _gen_md(tmp, name="approved.md")
+            md = os.path.join(tmp, "DESIGN.md")
+            css = os.path.join(tmp, "tokens.css")
+            try:
+                os.symlink(original, md)
+            except OSError as error:
+                self.skipTest("symlinks unavailable: %s" % error)
+            before = _read(original)
+            _write(css, "original CSS")
+            render_css = ud.build_tokens_css
+
+            def edit_source(*args, **kwargs):
+                _write(original, before.replace('accent: "#F59E0B"', 'accent: "#112233"', 1))
+                return render_css(*args, **kwargs)
+
+            err = StringIO()
+            with patch.object(ud, "build_tokens_css", side_effect=edit_source), redirect_stderr(err):
+                with self.assertRaises(SystemExit):
+                    ud.main(["--from-design", md, "--tokens-css", css])
+            self.assertIn("output changed during synchronization", err.getvalue())
+            self.assertTrue(os.path.islink(md))
+            self.assertIn('accent: "#112233"', _read(original))
+            self.assertEqual(_read(css), "original CSS")
+
+    def test_sync_preserves_manual_crlf_and_refuses_overlapping_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            md = _gen_md(tmp)
+            css = os.path.join(tmp, "tokens.css")
+            _write(md, _read(md).replace('accent: "#F59E0B"', 'accent: "#112233"', 1))
+            with open(md, "rb+") as fh:
+                text = fh.read().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") + b"\r\nKept manually"
+                fh.seek(0)
+                fh.write(text)
+                fh.truncate()
+            rc, _, err = run_script(["--from-design", md, "--tokens-css", css])
+            self.assertEqual(rc, 0, err)
+            with open(md, "rb") as fh:
+                synced = fh.read()
+            self.assertIn(b"| accent | #112233 |\r\n", synced)
+            self.assertTrue(synced.endswith(b"\r\nKept manually"))
+            end = b"<!-- zedui:generated:colors:end -->\r\n"
+            broken = synced.replace(end, b"", 1).replace(
+                b"<!-- zedui:generated:typography:start -->\r\n",
+                b"<!-- zedui:generated:typography:start -->\r\n" + end, 1)
+            with open(md, "wb") as fh:
+                fh.write(broken)
+            rc, _, err = run_script(["--from-design", md, "--tokens-css", css])
+            self.assertEqual(rc, 1, err)
+            self.assertIn("markers overlap", err)
+            with open(md, "rb") as fh:
+                self.assertEqual(fh.read(), broken)
 
 
 if __name__ == "__main__":
