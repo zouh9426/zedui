@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """doctor.py — ZedUI environment health check.
 
-Verifies the full upstream chain zedui's workflow depends on: the five
-upstream skills resolve to real installs (matched by frontmatter ``name:``,
+Verifies the core installation and reports the optional shadcn and logo
+skills. Skills resolve to real installs (matched by frontmatter ``name:``,
 case-insensitive, not by directory name, following symlinks), impeccable's
 context and detector CLI work (or the legacy script entries exist), UUPM's
 search.py --design-system --json output is probed for real against the SAME
 contract the bridge enforces, zedui's own scripts compile, and the project's
-DESIGN.md (if any) is in sync with its tokens.css AND its body generated
-blocks (derived views of the frontmatter).
+legacy DESIGN.md (if any) is in sync with its tokens.css and generated body
+blocks. Project-owned documents do not use the legacy sync contract.
 
 This is a full-chain *installation* health check: it is deliberately stricter
 than the runtime's lazy dependency resolution (SKILL.md lets a session
@@ -33,8 +33,9 @@ reports which copy it selected and says so.
 
 Auto-discovery candidate order (project-level first, first hit wins):
     <project-root>/.agents/skills/     <project-root>/.kimi-code/skills/
-    <project-root>/.claude/skills/     ~/.agents/skills/
-    ~/.kimi-code/skills/               ~/.claude/skills/   ~/.codex/skills/
+    <project-root>/.claude/skills/     <project-root>/.codex/skills/
+    ~/.agents/skills/                  ~/.kimi-code/skills/
+    ~/.claude/skills/                  ~/.codex/skills/
 
 Every check prints a one-line ✓/✗/⚠ result; the summary drives the exit
 code — any critical check failing exits 1. Warnings (installed impeccable
@@ -50,11 +51,11 @@ Usage:
 
     --project-root   project root to health-check (default: current
                      directory). Used for the project-level skill installs
-                     (.agents/.kimi-code/.claude under it) and for the
+                     (.agents/.kimi-code/.claude/.codex under it) and for the
                      DESIGN.md / tokens.css sync check.
     --skill-home     authoritative install path for one skill, e.g.
                      ``--skill-home impeccable=/path/to/impeccable``.
-                     Repeatable; any subset of the five skills may be given.
+                     Repeatable; the optional shadcn and logo-design are also accepted.
                      Explicit paths are validated fail-closed and take
                      precedence over auto-discovery; skills without an
                      explicit path fall back to auto-discovery.
@@ -81,7 +82,8 @@ if _HERE not in sys.path:
 import uupm_to_design as utd  # noqa: E402  (bridge script in the same scripts/)
 
 TESTED_IMPECCABLE_VERSION = "4.0.4"
-TESTED_IMPECCABLE_CLI_VERSION = "4.5.2"
+TESTED_IMPECCABLE_CLI_VERSION = "4.13.1"
+PREVIOUS_IMPECCABLE_CLI_VERSION = "4.5.2"
 IMPECCABLE_PROBE_TIMEOUT = 15
 
 # (expected relative path, basename to search for when the path moved)
@@ -108,6 +110,7 @@ ZEDUI_SCRIPTS = ("uupm_to_design.py", "token_lint.py")
 
 SKILL_NAMES = ("ui-ux-pro-max", "design-taste-frontend", "interface-design",
                "impeccable", "zedui")
+OPTIONAL_SKILLS = ("shadcn", "logo-design")
 
 GENERATED_MARKER_RE = re.compile(r"<!-- zedui:generated:([a-z-]+):(start|end) -->")
 
@@ -123,6 +126,7 @@ def candidate_dirs(project_root):
         os.path.join(project_root, ".agents", "skills"),
         os.path.join(project_root, ".kimi-code", "skills"),
         os.path.join(project_root, ".claude", "skills"),
+        os.path.join(project_root, ".codex", "skills"),
         os.path.join(home, ".agents", "skills"),
         os.path.join(home, ".kimi-code", "skills"),
         os.path.join(home, ".claude", "skills"),
@@ -143,9 +147,9 @@ def parse_skill_homes(pairs):
         skill, path = pair.split("=", 1)
         skill = skill.strip().lower()
         path = path.strip()
-        if skill not in SKILL_NAMES:
+        if skill not in SKILL_NAMES + OPTIONAL_SKILLS:
             raise ValueError("unknown skill in --skill-home: %r (known: %s)"
-                             % (skill, ", ".join(SKILL_NAMES)))
+                             % (skill, ", ".join(SKILL_NAMES + OPTIONAL_SKILLS)))
         if not path:
             raise ValueError("empty path in --skill-home %r" % pair)
         homes[skill] = path
@@ -282,11 +286,22 @@ def _probe_impeccable_launcher(launcher):
                 yield verb, ok, "resolved the probe target" if ok else "missing resolved context"
                 continue
             try:
-                findings = json.loads(proc.stdout)
+                report = json.loads(proc.stdout)
             except ValueError:
-                findings = None
-            ok = isinstance(findings, list) and all(isinstance(item, dict) for item in findings)
-            yield verb, ok, "returned findings JSON" if ok else "expected a JSON array of findings"
+                report = None
+            if isinstance(report, dict) and "results" in report:
+                if report.get("executionSuccessful") is not True:
+                    yield verb, False, "detector reported an unsuccessful scan"
+                    continue
+                findings = report["results"]
+            else:
+                findings = report
+            if not isinstance(findings, list) or not all(isinstance(item, dict) for item in findings):
+                yield verb, False, "expected a findings array or a detector results object"
+            elif bool(findings) != (proc.returncode == 2):
+                yield verb, False, "detector result does not match exit status %d" % proc.returncode
+            else:
+                yield verb, True, "returned findings JSON"
 
 
 def _resolve_detector(imp):
@@ -394,15 +409,27 @@ def _probe_uupm_contract(search_py):
     note = ""
     if empty:
         note = " (%d role(s) emitted empty — normal on a knowledge-base miss; " \
-               "Phase 0.3 fills them)" % len(empty)
+               "review before accepting them)" % len(empty)
     return True, "%d keys%s" % (len(colors), note)
 
 
+def _is_bridge_css(path):
+    """Recognize legacy CSS even when a document's body markers are missing."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return "uupm_to_design.py --from-design" in fh.read(1024)
+    except (OSError, UnicodeError):
+        return False
+
+
 def _find_tokens_css(project_root):
-    """All tokens.css under the project root (skipping .git/node_modules)."""
+    """Find token CSS within this DESIGN.md scope, excluding nested designs."""
     found = []
     visited = set()
     for dirpath, dirnames, filenames in os.walk(project_root, followlinks=False):
+        if dirpath != project_root and "DESIGN.md" in filenames:
+            dirnames[:] = []
+            continue
         key = _inode(dirpath)
         if key is not None:
             if key in visited:
@@ -414,6 +441,146 @@ def _find_tokens_css(project_root):
             if f == "tokens.css":
                 found.append(os.path.join(dirpath, f))
     return found
+
+
+def _has_legacy_type_scale(design_text):
+    try:
+        fields = utd.parse_design_frontmatter(design_text)
+        scale = fields.get("typography", {}).get("scale")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(scale, dict) and all(
+        isinstance(scale.get(role), str) for role in ("base", "2xl")
+    )
+
+
+def _check_project_design(project_root, emit):
+    design_path = os.path.join(project_root, "DESIGN.md")
+    if not os.path.isfile(design_path):
+        emit("skip", "no DESIGN.md in project root - project check skipped")
+        return True
+    try:
+        with open(design_path, "r", encoding="utf-8") as fh:
+            design_text = fh.read()
+    except (OSError, UnicodeError) as e:
+        emit("fail", "cannot read %s: %s" % (design_path, e))
+        return False
+
+    markers = GENERATED_MARKER_RE.findall(design_text)
+    tokens_list = _find_tokens_css(project_root)
+    bridge_css = [path for path in tokens_list if _is_bridge_css(path)]
+    if markers or bridge_css or _has_legacy_type_scale(design_text):
+        return _check_bridge_sync(design_path, design_text, markers,
+                                  bridge_css or tokens_list, emit)
+
+    lines = design_text.strip().splitlines()
+    if not lines:
+        emit("fail", "DESIGN.md is empty")
+        return False
+    if lines[0].strip() == "---" and not any(line.strip() == "---" for line in lines[1:]):
+        emit("fail", "DESIGN.md frontmatter has no closing delimiter")
+        return False
+    emit("skip", "project-owned DESIGN.md; legacy bridge sync does not apply")
+    return True
+
+
+def _check_bridge_sync(design_path, design_text, markers, tokens_list, emit):
+    critical_fail = False
+    try:
+        fm = utd.parse_design_frontmatter(design_text)
+        emit("ok", "frontmatter parses as zedui-design-schema-v1")
+    except ValueError as e:
+        fm = None
+        emit("fail", "frontmatter does not parse: %s" % e)
+        critical_fail = True
+
+    starts = sorted(name for name, kind in markers if kind == "start")
+    ends = [name for name, kind in markers if kind == "end"]
+    if len(starts) == 4 and len(ends) == 4:
+        emit("ok", "body has 4 pairs of zedui:generated markers (%s)"
+             % ", ".join(starts))
+    else:
+        emit("fail", "expected 4 pairs of zedui:generated markers, "
+             "found %d start / %d end" % (len(starts), len(ends)))
+        critical_fail = True
+
+    # Rebuild the marked body blocks from the frontmatter (the SSOT)
+    # and compare byte-for-byte: a hand-edited generated table must be
+    # caught even though tokens.css below is still in sync.
+    if fm is not None and len(starts) == 4 and len(ends) == 4:
+        try:
+            typo = fm["typography"]
+            blocks = {
+                "colors": utd.render_colors_block(fm["colors"]),
+                "typography": utd.render_typography_block(
+                    (typo.get("heading") or {}).get("fontFamily"),
+                    (typo.get("body") or {}).get("fontFamily"),
+                    typo.get("google_fonts_url"),
+                    typo.get("css_import"),
+                    typo["scale"],
+                    mono_font=utd._mono_font(typo)),
+                "spacing": utd.render_spacing_block(fm["spacing"]),
+                "rounded": utd.render_rounded_block(fm["rounded"]),
+            }
+            rebuilt = utd.splice_generated_blocks(design_text, blocks)
+        except (KeyError, ValueError, TypeError, AttributeError) as e:
+            emit("fail", "cannot rebuild body generated blocks "
+                 "from frontmatter: %s" % e)
+            critical_fail = True
+        else:
+            if rebuilt == design_text:
+                emit("ok",
+                     "body generated blocks in sync with frontmatter")
+            else:
+                emit("fail",
+                     "body generated blocks out of sync with frontmatter "
+                     "- re-run uupm_to_design.py --from-design %s "
+                     "--tokens-css <tokens.css>" % design_path)
+                critical_fail = True
+
+    if not tokens_list:
+        emit("warn", "no tokens.css found under the project root - "
+             "token layer not generated (run uupm_to_design.py --tokens-css)")
+    else:
+        for tf in tokens_list:
+            if fm is None:
+                emit("fail", "%s: cannot regenerate without a "
+                     "parseable frontmatter" % tf)
+                critical_fail = True
+                continue
+            try:
+                typo = fm["typography"]
+                css = utd.build_tokens_css(
+                    fm["colors"],
+                    (typo.get("heading") or {}).get("fontFamily"),
+                    (typo.get("body") or {}).get("fontFamily"),
+                    typo["scale"],
+                    fm["rounded"],
+                    fm["spacing"],
+                    design_path,
+                    mono_font=utd._mono_font(typo),
+                )
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
+                emit("fail", "%s: cannot regenerate tokens from "
+                     "DESIGN.md: %s" % (tf, e))
+                critical_fail = True
+                continue
+            try:
+                with open(tf, "r", encoding="utf-8") as fh:
+                    existing = fh.read()
+            except (OSError, UnicodeError) as e:
+                emit("fail", "%s: cannot read existing tokens.css: %s"
+                     % (tf, e))
+                critical_fail = True
+                continue
+            if existing == css:
+                emit("ok", "%s in sync with DESIGN.md" % tf)
+            else:
+                emit("fail", "%s is out of sync with DESIGN.md - "
+                     "re-run uupm_to_design.py --from-design DESIGN.md "
+                     "--tokens-css %s" % (tf, tf))
+                critical_fail = True
+    return not critical_fail
 
 
 # --------------------------------------------------------------------------
@@ -457,7 +624,7 @@ def main(argv=None):
     print("[1/6] Skill HOME resolution")
     dirs = candidate_dirs(project_root)
     homes = {}
-    for skill in SKILL_NAMES:
+    for skill in SKILL_NAMES + OPTIONAL_SKILLS:
         if skill in explicit_homes:
             path = explicit_homes[skill]
             err = validate_explicit_home(skill, path)
@@ -471,6 +638,9 @@ def main(argv=None):
             continue
         hits = resolve_skill(skill, dirs)
         if not hits:
+            if skill in OPTIONAL_SKILLS:
+                emit(1, "warn", "%s not installed; only its own route needs it" % skill)
+                continue
             emit(1, "fail",
                  "%s not found in any candidate skill directory "
                  "(install per zedui README/SETUP)" % skill)
@@ -493,7 +663,9 @@ def main(argv=None):
     imp_version = None
     imp_contract = "unknown"
     launcher = _resolve_impeccable_launcher(imp) if imp else None
-    tested_version = TESTED_IMPECCABLE_CLI_VERSION if launcher else TESTED_IMPECCABLE_VERSION
+    tested_versions = ((TESTED_IMPECCABLE_CLI_VERSION, PREVIOUS_IMPECCABLE_CLI_VERSION)
+                       if launcher else (TESTED_IMPECCABLE_VERSION,))
+    tested_version = ", ".join(tested_versions)
     emit(2, "ok", "tested baseline: %s" % tested_version)
     if imp is None:
         emit(2, "warn", "impeccable not resolved - installed version unknown")
@@ -502,7 +674,7 @@ def main(argv=None):
         if version is None:
             emit(2, "warn",
                  "installed version: unknown (SKILL.md has no version field)")
-        elif version.strip() == tested_version:
+        elif version.strip() in tested_versions:
             imp_version = version.strip()
             imp_contract = "compatible"
             emit(2, "ok", "installed version: %s matches the tested baseline"
@@ -562,8 +734,8 @@ def main(argv=None):
         if search_status == "missing":
             emit(4, "fail",
                  "scripts/search.py missing and no search.py found anywhere "
-                 "under %s - incomplete ui-ux-pro-max install: ZedUI Phase 0 "
-                 "requires search.py (reinstall per zedui README/SETUP)" % uupm)
+                 "under %s - incomplete ui-ux-pro-max install: catalog search and the "
+                 "legacy bridge need search.py (reinstall per zedui README/SETUP)" % uupm)
             critical_fail = True
         elif search_status == "ambiguous":
             emit(4, "fail",
@@ -615,113 +787,8 @@ def main(argv=None):
     # ---- [6/6] project DESIGN.md sync -----------------------------------------
     print("")
     print("[6/6] Project DESIGN.md")
-    design_path = os.path.join(project_root, "DESIGN.md")
-    if not os.path.isfile(design_path):
-        emit(6, "skip", "no DESIGN.md in project root - project check skipped")
-    else:
-        try:
-            with open(design_path, "r", encoding="utf-8") as fh:
-                design_text = fh.read()
-        except OSError as e:
-            emit(6, "fail", "cannot read %s: %s" % (design_path, e))
-            critical_fail = True
-        else:
-            try:
-                fm = utd.parse_design_frontmatter(design_text)
-                emit(6, "ok", "frontmatter parses as zedui-design-schema-v1")
-            except ValueError as e:
-                fm = None
-                emit(6, "fail", "frontmatter does not parse: %s" % e)
-                critical_fail = True
-
-            markers = GENERATED_MARKER_RE.findall(design_text)
-            starts = sorted(name for name, kind in markers if kind == "start")
-            ends = [name for name, kind in markers if kind == "end"]
-            if len(starts) == 4 and len(ends) == 4:
-                emit(6, "ok", "body has 4 pairs of zedui:generated markers (%s)"
-                     % ", ".join(starts))
-            else:
-                emit(6, "fail", "expected 4 pairs of zedui:generated markers, "
-                     "found %d start / %d end" % (len(starts), len(ends)))
-                critical_fail = True
-
-            # Rebuild the marked body blocks from the frontmatter (the SSOT)
-            # and compare byte-for-byte: a hand-edited generated table must be
-            # caught even though tokens.css below is still in sync.
-            if fm is not None and len(starts) == 4 and len(ends) == 4:
-                try:
-                    typo = fm["typography"]
-                    blocks = {
-                        "colors": utd.render_colors_block(fm["colors"]),
-                        "typography": utd.render_typography_block(
-                            (typo.get("heading") or {}).get("fontFamily"),
-                            (typo.get("body") or {}).get("fontFamily"),
-                            typo.get("google_fonts_url"),
-                            typo.get("css_import"),
-                            typo["scale"],
-                            mono_font=utd._mono_font(typo)),
-                        "spacing": utd.render_spacing_block(fm["spacing"]),
-                        "rounded": utd.render_rounded_block(fm["rounded"]),
-                    }
-                    rebuilt = utd.splice_generated_blocks(design_text, blocks)
-                except (KeyError, ValueError, TypeError) as e:
-                    emit(6, "fail", "cannot rebuild body generated blocks "
-                         "from frontmatter: %s" % e)
-                    critical_fail = True
-                else:
-                    if rebuilt == design_text:
-                        emit(6, "ok",
-                             "body generated blocks in sync with frontmatter")
-                    else:
-                        emit(6, "fail",
-                             "body generated blocks out of sync with frontmatter "
-                             "- re-run uupm_to_design.py --from-design %s "
-                             "--tokens-css <tokens.css>" % design_path)
-                        critical_fail = True
-
-            tokens_list = _find_tokens_css(project_root)
-            if not tokens_list:
-                emit(6, "warn", "no tokens.css found under the project root - "
-                     "token layer not generated (run uupm_to_design.py --tokens-css)")
-            else:
-                for tf in tokens_list:
-                    if fm is None:
-                        emit(6, "fail", "%s: cannot regenerate without a "
-                             "parseable frontmatter" % tf)
-                        critical_fail = True
-                        continue
-                    try:
-                        typo = fm["typography"]
-                        css = utd.build_tokens_css(
-                            fm["colors"],
-                            (typo.get("heading") or {}).get("fontFamily"),
-                            (typo.get("body") or {}).get("fontFamily"),
-                            typo["scale"],
-                            fm["rounded"],
-                            fm["spacing"],
-                            design_path,
-                            mono_font=utd._mono_font(typo),
-                        )
-                    except (KeyError, ValueError, TypeError) as e:
-                        emit(6, "fail", "%s: cannot regenerate tokens from "
-                             "DESIGN.md: %s" % (tf, e))
-                        critical_fail = True
-                        continue
-                    try:
-                        with open(tf, "r", encoding="utf-8") as fh:
-                            existing = fh.read()
-                    except OSError as e:
-                        emit(6, "fail", "%s: cannot read existing tokens.css: %s"
-                             % (tf, e))
-                        critical_fail = True
-                        continue
-                    if existing == css:
-                        emit(6, "ok", "%s in sync with DESIGN.md" % tf)
-                    else:
-                        emit(6, "fail", "%s is out of sync with DESIGN.md - "
-                             "re-run uupm_to_design.py --from-design DESIGN.md "
-                             "--tokens-css %s" % (tf, tf))
-                        critical_fail = True
+    if not _check_project_design(project_root, lambda status, message: emit(6, status, message)):
+        critical_fail = True
 
     # ---- summary ---------------------------------------------------------------
     print("")

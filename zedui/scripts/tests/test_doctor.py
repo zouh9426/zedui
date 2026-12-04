@@ -318,11 +318,35 @@ class TestImpeccableLauncher(unittest.TestCase):
         self.assertIn("context: resolved the probe target", out)
         self.assertIn("detect: returned findings JSON", out)
 
+    def test_current_result_object_for_success_and_findings(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        for status, results in ((0, []), (2, [{"ruleId": "example"}])):
+            with self.subTest(status=status):
+                payload = json.dumps({"executionSuccessful": True, "results": results})
+                rc, out = self._check(context, (status, payload))
+                self.assertEqual(rc, 0, out)
+                self.assertIn("detect: returned findings JSON", out)
+
+    def test_reported_scan_failure_is_not_a_clean_scan(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        payload = '{"executionSuccessful":false,"results":[]}'
+        for status, detail in ((0, "unsuccessful scan"), (1, "exited 1")):
+            with self.subTest(status=status):
+                rc, out = self._check(context, (status, payload))
+                self.assertEqual(rc, 1, out)
+                self.assertIn(detail, out)
+
+    def test_result_must_match_the_exit_status(self):
+        context = (0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}')
+        rc, out = self._check(context, (2, '{"executionSuccessful":true,"results":[]}'))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("does not match exit status 2", out)
+
     def test_failed_context_and_invalid_detector_json_fail_health_check(self):
         rc, out = self._check((1, "invalid context"), (0, '{"findings":[]}'))
         self.assertEqual(rc, 1, out)
         self.assertIn("context: exited 1", out)
-        self.assertIn("detect: expected a JSON array of findings", out)
+        self.assertIn("detect: expected a findings array or a detector results object", out)
         self.assertIn("impeccable contract: failed", out)
 
 
@@ -578,6 +602,43 @@ class TestProjectDesignSync(unittest.TestCase):
         os.makedirs(proj_root)
         md, css = _gen_design_project(proj_root)
         return td.name, proj_root, md, css
+
+    def test_project_owned_theme_skips_legacy_sync(self):
+        skill_root, proj_root, md, css = self._clean()
+        _write(md, '---\nname: Example\ntypography:\n  body:\n    fontSize: 1rem\n---\n\n## Overview\n')
+        _write(css, ':root { --background: white; }')
+        rc, out = _run_doctor(proj_root, [skill_root])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("legacy bridge sync does not apply", out)
+
+    def test_portable_scale_group_and_nested_bridge_keep_their_own_scope(self):
+        skill_root, proj_root, md, css = self._clean()
+        nested = os.path.join(proj_root, "example")
+        os.makedirs(nested)
+        _gen_design_project(nested)
+        os.unlink(css)
+        _write(md, "---\nname: Portable\ntypography:\n  scale:\n"
+                   "    base:\n      fontSize: \"16px\"\n"
+                   "    2xl:\n      fontSize: \"32px\"\n---\n\n## Overview\n")
+        rc, out = _run_doctor(proj_root, [skill_root])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("legacy bridge sync does not apply", out)
+
+    def test_missing_legacy_markers_are_still_detected(self):
+        skill_root, proj_root, md, css = self._clean()
+        _write(md, '---\nname: Broken Legacy\n---\n\n## Overview\n')
+        rc, out = _run_doctor(proj_root, [skill_root])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("expected 4 pairs of zedui:generated markers", out)
+
+    def test_legacy_malformed_typography_is_reported_without_crashing(self):
+        skill_root, proj_root, md, css = self._clean()
+        text = _read(md)
+        text = text.replace("typography:\n  heading:", 'typography:\n  heading: "invalid"\n  wrong:')
+        _write(md, text)
+        rc, out = _run_doctor(proj_root, [skill_root])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot rebuild body generated blocks", out)
 
     def test_clean_project_passes(self):
         skill_root, proj_root, md, css = self._clean()
