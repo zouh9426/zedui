@@ -13,7 +13,7 @@ zedui 是一个**工作流编排 skill**：它自身不做设计、不做审查�
 ```
 Phase 0 开局：编排层提问（≤5 问）→ UUPM 出方案 → 用户确认 → 桥接脚本生成 DESIGN.md
 Phase 1 生产：按页面类型路由 → Taste（营销面）/ interface-design（产品面），全部以 DESIGN.md 为规范
-Phase 2 审查：context.mjs 引导（每 session 一次）→ critique（A/B 隔离）→ audit → zedui 硬门禁（detector 机械比对 + 浏览器引擎扫描）→ 修复回流生产者 → 复评
+Phase 2 审查：impeccable context 引导（每 session 一次）→ critique（A/B 隔离）→ audit → zedui 硬门禁（detector 机械比对 + 浏览器引擎扫描）→ 修复回流生产者 → 复评
 迭代期：任何 UI 变更都走 Phase 1 → Phase 2；规范演进只通过修改 DESIGN.md
 ```
 
@@ -36,12 +36,12 @@ Phase 2 审查：context.mjs 引导（每 session 一次）→ critique（A/B �
 
 1. **四个配套 skill**（见上表，均为第三方开源作品，需自行安装到你的 AI 工具的技能目录）
 2. **Python 3**（UUPM 检索脚本与桥接脚本，均纯标准库）
-3. **Node.js**（Impeccable detector）
-4. 可选：**系统 Chrome/Chromium**（浏览器引擎扫描，能看到计算样式层的间距/对比度/触控问题，强烈建议）
+3. **Impeccable 本地 CLI 引擎**（旧版 Node.js 入口仍可用）
+4. 浏览器审查优先用宿主内置浏览器。Impeccable 另跑 URL 扫描时按对应版本配置隔离浏览器。
 
 ## 安装
 
-**推荐方式（AI 代办）**：打开 [SETUP.md](SETUP.md)，把全文贴给你的 AI agent，它会自动检查依赖、安装五个 skill、配置浏览器引擎并自检。
+**推荐方式（AI 代办）**：打开 [SETUP.md](SETUP.md)，把全文贴给你的 AI agent，它会检查依赖、安装缺失的 skill 并运行体检。
 
 **手动方式**：把本仓库的 `zedui/` 目录拷进你的 AI 工具的技能目录（如 `~/.agents/skills/`、`~/.claude/skills/`、`~/.kimi-code/skills/`、`~/.codex/skills/`），并按上表安装四个配套 skill。skill 之间按 frontmatter 的 `name:` 互相识别，不挑目录名、不挑工具。体检时建议把已解析的五个 skill 路径显式传给 doctor（`--skill-home <skill>=<路径>`，可只传部分）——doctor 的自动发现只是兼容 fallback，不复制各宿主的 loader 优先级；显式路径无效会 fail-closed。
 

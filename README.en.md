@@ -14,7 +14,7 @@ Works with any AI coding tool that supports SKILL.md skills (Kimi Code / Claude 
 ```
 Phase 0 Kickoff: orchestration-layer questions (≤5) → UUPM proposes a direction → user confirms → bridge script generates DESIGN.md
 Phase 1 Production: routed by page type → Taste (marketing-facing) / interface-design (product-facing), all governed by DESIGN.md
-Phase 2 Review: context.mjs guidance (once per session) → critique (A/B isolated) → audit → zedui hard gate (mechanical detector diff + browser-engine scan) → fixes routed back to producers → re-review
+Phase 2 Review: impeccable context guidance (once per session) → critique (A/B isolated) → audit → zedui hard gate (mechanical detector diff + browser-engine scan) → fixes routed back to producers → re-review
 Iteration: every UI change goes through Phase 1 → Phase 2; spec evolution happens only by editing DESIGN.md
 ```
 
@@ -37,12 +37,12 @@ Iteration: every UI change goes through Phase 1 → Phase 2; spec evolution happ
 
 1. **The four companion skills** (see the table above — all third-party open source; install them into your AI tool's skills directory yourself)
 2. **Python 3** (for the UUPM search script and the bridge script — both pure standard library)
-3. **Node.js** (for the Impeccable detector)
-4. Optional but strongly recommended: **system Chrome/Chromium** (for browser-engine scanning, which catches spacing/contrast/touch issues at the computed-style layer)
+3. **Impeccable local CLI engine** (legacy Node.js entry points are also supported)
+4. Prefer the host’s built-in browser for visual review. Follow the installed Impeccable version’s guidance for an isolated browser when running separate URL scans.
 
 ## Installation
 
-**Recommended (let your AI do it)**: open [SETUP.en.md](SETUP.en.md) and paste the entire file into your AI agent — it will check dependencies, install the five skills, configure the browser engine, and run self-checks automatically.
+**Recommended (let your AI do it)**: open [SETUP.en.md](SETUP.en.md) and paste the entire file into your AI agent — it will check dependencies, install missing skills, and run the health checks.
 
 **Manual**: copy this repo's `zedui/` directory into your AI tool's skills directory (e.g. `~/.agents/skills/`, `~/.claude/skills/`, `~/.kimi-code/skills/`, `~/.codex/skills/`) and install the four companion skills per the table above. Skills recognize each other by the `name:` field in their frontmatter — directory names and tools don't matter. When health-checking, prefer passing the resolved skill paths explicitly to doctor (`--skill-home <skill>=<path>`, partial sets allowed) — doctor's auto-discovery is a compatibility fallback only and does not replicate each host's loader precedence; invalid explicit paths fail closed.
 

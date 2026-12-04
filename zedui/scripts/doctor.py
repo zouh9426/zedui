@@ -4,7 +4,7 @@
 Verifies the full upstream chain zedui's workflow depends on: the five
 upstream skills resolve to real installs (matched by frontmatter ``name:``,
 case-insensitive, not by directory name, following symlinks), impeccable's
-version and detection scripts hold against the tested baseline, UUPM's
+context and detector CLI work (or the legacy script entries exist), UUPM's
 search.py --design-system --json output is probed for real against the SAME
 contract the bridge enforces, zedui's own scripts compile, and the project's
 DESIGN.md (if any) is in sync with its tokens.css AND its body generated
@@ -81,6 +81,8 @@ if _HERE not in sys.path:
 import uupm_to_design as utd  # noqa: E402  (bridge script in the same scripts/)
 
 TESTED_IMPECCABLE_VERSION = "4.0.4"
+TESTED_IMPECCABLE_CLI_VERSION = "4.5.2"
+IMPECCABLE_PROBE_TIMEOUT = 15
 
 # (expected relative path, basename to search for when the path moved)
 IMPECCABLE_SCRIPTS = (
@@ -245,6 +247,46 @@ def _find_basename(root, basename):
         if basename in filenames:
             return os.path.join(dirpath, basename)
     return None
+
+
+def _resolve_impeccable_launcher(imp):
+    launcher = "impeccable.cmd" if os.name == "nt" else "impeccable"
+    path = os.path.join(imp, "scripts", launcher)
+    return path if os.path.isfile(path) else None
+
+
+def _probe_impeccable_launcher(launcher):
+    """Exercise the installed CLI offline in a fresh project."""
+    env = dict(os.environ, IMPECCABLE_LAUNCHER_PROBE="1")
+    with tempfile.TemporaryDirectory(prefix="zedui-impeccable-probe-") as td:
+        target = "probe.html"
+        with open(os.path.join(td, target), "w", encoding="utf-8") as fh:
+            fh.write('<!doctype html><html lang="en"><title>Doctor</title>'
+                     '<h1>Dependency probe</h1></html>\n')
+        for verb, flag, expected in (("context", "--target", (0,)),
+                                     ("detect", "--json", (0, 2))):
+            try:
+                proc = subprocess.run(
+                    [launcher, verb, flag, target], cwd=td, env=env,
+                    capture_output=True, text=True, timeout=IMPECCABLE_PROBE_TIMEOUT)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                yield verb, False, str(e)
+                continue
+            if proc.returncode not in expected:
+                detail = (proc.stderr or proc.stdout).strip().splitlines()
+                yield verb, False, "exited %d%s" % (
+                    proc.returncode, " (%s)" % detail[0][:160] if detail else "")
+                continue
+            if verb == "context":
+                ok = "RESOLVED_CONTEXT:" in proc.stdout and target in proc.stdout
+                yield verb, ok, "resolved the probe target" if ok else "missing resolved context"
+                continue
+            try:
+                findings = json.loads(proc.stdout)
+            except ValueError:
+                findings = None
+            ok = isinstance(findings, list) and all(isinstance(item, dict) for item in findings)
+            yield verb, ok, "returned findings JSON" if ok else "expected a JSON array of findings"
 
 
 def _resolve_detector(imp):
@@ -450,7 +492,9 @@ def main(argv=None):
     imp = homes.get("impeccable")
     imp_version = None
     imp_contract = "unknown"
-    emit(2, "ok", "tested baseline: %s" % TESTED_IMPECCABLE_VERSION)
+    launcher = _resolve_impeccable_launcher(imp) if imp else None
+    tested_version = TESTED_IMPECCABLE_CLI_VERSION if launcher else TESTED_IMPECCABLE_VERSION
+    emit(2, "ok", "tested baseline: %s" % tested_version)
     if imp is None:
         emit(2, "warn", "impeccable not resolved - installed version unknown")
     else:
@@ -458,7 +502,7 @@ def main(argv=None):
         if version is None:
             emit(2, "warn",
                  "installed version: unknown (SKILL.md has no version field)")
-        elif version.strip() == TESTED_IMPECCABLE_VERSION:
+        elif version.strip() == tested_version:
             imp_version = version.strip()
             imp_contract = "compatible"
             emit(2, "ok", "installed version: %s matches the tested baseline"
@@ -467,15 +511,20 @@ def main(argv=None):
             imp_version = version.strip()
             emit(2, "warn",
                  "installed version: %s differs from the tested %s - review "
-                 "COMPATIBILITY.md before relying on it" % (version.strip(), TESTED_IMPECCABLE_VERSION))
-        emit(2, "ok" if imp_contract == "compatible" else "warn",
-             "contract: %s" % imp_contract)
+                 "COMPATIBILITY.md before relying on it" % (version.strip(), tested_version))
 
     # ---- [3/6] impeccable scripts ------------------------------------------
     print("")
-    print("[3/6] impeccable scripts")
+    print("[3/6] impeccable entry points")
     if imp is None:
         emit(3, "warn", "impeccable not resolved - script check skipped")
+    elif launcher:
+        emit(3, "ok", "launcher: scripts/%s" % os.path.basename(launcher))
+        for verb, ok, detail in _probe_impeccable_launcher(launcher):
+            emit(3, "ok" if ok else "fail", "%s: %s" % (verb, detail))
+            if not ok:
+                critical_fail = True
+                imp_contract = "failed"
     else:
         for rel, base in IMPECCABLE_SCRIPTS:
             p = os.path.join(imp, rel)
@@ -498,6 +547,9 @@ def main(argv=None):
             critical_fail = True
         else:
             emit(3, "ok", "detector entry: %s" % det_note)
+    if imp is not None and imp_contract != "failed":
+        emit(3, "ok" if imp_contract == "compatible" else "warn",
+             "contract: %s" % imp_contract)
 
     # ---- [4/6] UUPM search.py contract --------------------------------------
     print("")
@@ -673,7 +725,7 @@ def main(argv=None):
 
     # ---- summary ---------------------------------------------------------------
     print("")
-    print("impeccable tested version: %s" % TESTED_IMPECCABLE_VERSION)
+    print("impeccable tested version: %s" % tested_version)
     print("impeccable installed version: %s"
           % (imp_version if imp_version
              else "unknown (not resolved / no version field)"))

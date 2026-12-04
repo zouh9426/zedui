@@ -284,6 +284,48 @@ class TestVersionDrift(unittest.TestCase):
             self.assertNotIn("matches the tested baseline", out)
 
 
+class TestImpeccableLauncher(unittest.TestCase):
+    def _check(self, ctx, det):
+        with tempfile.TemporaryDirectory() as td:
+            dirs = _full_skill_tree(td, version=doctor.TESTED_IMPECCABLE_CLI_VERSION)
+            scripts = os.path.join(dirs["impeccable"], "scripts")
+            for name in ("context.mjs", "detect.mjs"):
+                os.unlink(os.path.join(scripts, name))
+            launcher = os.path.join(scripts, "impeccable.cmd" if os.name == "nt" else "impeccable")
+            _write(launcher, "")
+            run = subprocess.run
+            calls = []
+
+            def dispatch(args, **kwargs):
+                if args[0] != launcher:
+                    return run(args, **kwargs)
+                calls.append(args[1:])
+                self.assertEqual(kwargs["env"]["IMPECCABLE_LAUNCHER_PROBE"], "1")
+                self.assertTrue(os.path.isfile(os.path.join(kwargs["cwd"], "probe.html")))
+                status, output = ctx if args[1] == "context" else det
+                return subprocess.CompletedProcess(args, status, stdout=output, stderr="")
+
+            with mock.patch.object(doctor.subprocess, "run", side_effect=dispatch):
+                result = _run_doctor(td, [td])
+            self.assertEqual(calls, [["context", "--target", "probe.html"],
+                                     ["detect", "--json", "probe.html"]])
+            return result
+
+    def test_launcher_without_legacy_scripts_passes_with_findings(self):
+        rc, out = self._check((0, 'RESOLVED_CONTEXT: {"targetPath":"probe.html"}'),
+                              (2, '[{"rule":"example"}]'))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("context: resolved the probe target", out)
+        self.assertIn("detect: returned findings JSON", out)
+
+    def test_failed_context_and_invalid_detector_json_fail_health_check(self):
+        rc, out = self._check((1, "invalid context"), (0, '{"findings":[]}'))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("context: exited 1", out)
+        self.assertIn("detect: expected a JSON array of findings", out)
+        self.assertIn("impeccable contract: failed", out)
+
+
 class TestUupmProbeContract(unittest.TestCase):
     """The UUPM probe validates against the SAME contract the bridge
     enforces: an installed UUPM whose palette lacks a required role (cta on

@@ -15,8 +15,8 @@
    - `~/.claude/skills/`（Claude Code）
    - `~/.codex/skills/`（Codex）
    如果你的工具另有约定的技能目录，以你的约定为准。
-2. 检查依赖工具：`python3 --version`、`node --version`。缺哪个先告诉我安装方法并停下。
-3. （可选但建议）检查系统是否有 Chrome/Chromium，记录可执行文件路径（macOS 通常是 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`），后面浏览器引擎要用。
+2. 检查 `python3 --version`。只有采用旧版 Impeccable 的 Node.js 入口时，才需要额外检查 `node --version`。
+3. 检查宿主有没有内置浏览器。需要单独测 Impeccable 的 URL 扫描时，再按第 4 步准备隔离的浏览器实例。
 
 ## 第 2 步：检查已有安装
 
@@ -44,22 +44,15 @@
 
 ## 第 4 步：配置 Impeccable 浏览器引擎（可选，强烈建议）
 
-如果第 1 步找到了 Chrome/Chromium：
-
-```bash
-cd <技能目录下 impeccable 的实际位置> && PUPPETEER_SKIP_DOWNLOAD=1 npm i puppeteer
-export PUPPETEER_EXECUTABLE_PATH="<你的 Chrome 可执行文件路径>"
-```
-
-并告诉我：以后跑浏览器引擎扫描的会话里都需要这个环境变量（建议写进 shell 配置）。
+优先使用宿主的内置浏览器检查真实页面。需要 Impeccable 的 URL 扫描结果时，按当前安装的 Impeccable 说明准备隔离浏览器，用 `scripts/impeccable detect --help` 查看支持的参数。源码级体检只需要本地 CLI 引擎。Windows 无 sh 时改用 `scripts/impeccable.cmd`。
 
 ## 第 5 步：自检
 
 依次运行（路径用第 2/3 步解析出的实际位置）：
 
 1. `python3 <ui-ux-pro-max>/scripts/search.py "dashboard" --domain style` —— 应返回风格建议而非报错（单项冒烟，不代替下方第 4 项的 doctor 全链路体检）
-2. `node <impeccable>/scripts/detect.mjs --help`（公开入口；旧版本没有它时回退 `scripts/detector/detect-antipatterns.mjs`）—— 应输出用法说明
+2. `<impeccable>/scripts/impeccable detect --help` 应输出用法说明。只有旧版缺少启动器时，才用 Node 调用 `scripts/detect.mjs`（或 `scripts/detector/detect-antipatterns.mjs`）。
 3. `python3 <zedui>/scripts/uupm_to_design.py --help` —— 应输出用法说明
-4. **`python3 <zedui>/scripts/doctor.py --skill-home zedui=<zedui> --skill-home ui-ux-pro-max=<ui-ux-pro-max> --skill-home design-taste-frontend=<design-taste-frontend> --skill-home interface-design=<interface-design> --skill-home impeccable=<impeccable>`** —— 全链路安装体检：五个 skill 解析、impeccable 版本与公开检测入口、UUPM `--design-system --json` 真实契约探测、zedui 脚本可编译。注意路径来源分两档：宿主主动暴露的加载注册表（会话 skill 列表等）给出的才是真·宿主实际加载路径，显式传入让 doctor 体检那五份；第 2/3 步的目录扫描结果只是按约定的推断——推断出来的路径也可以传，但如实认识它的性质；拿不准就让 doctor 无参自动发现，输出里 `[auto-discovered]` 标注即 fallback 结果（显式路径无效会 fail-closed 报错，不会退回自动发现）。**critical checks 全过才算安装完成**；⚠️ warning（如 impeccable 版本与实测基线不同、重复安装提示）如实向我汇报即可，但 ✗ critical failure 必须修复后重跑，不能当安装成功。
+4. **`python3 <zedui>/scripts/doctor.py --skill-home zedui=<zedui> --skill-home ui-ux-pro-max=<ui-ux-pro-max> --skill-home design-taste-frontend=<design-taste-frontend> --skill-home interface-design=<interface-design> --skill-home impeccable=<impeccable>`** —— 全链路安装体检：五个 skill 解析、impeccable 版本及本地 `context`、`detect --json` 实测、UUPM `--design-system --json` 真实契约探测、zedui 脚本可编译。注意路径来源分两档：宿主主动暴露的加载注册表（会话 skill 列表等）给出的才是真·宿主实际加载路径，显式传入让 doctor 体检那五份；第 2/3 步的目录扫描结果只是按约定的推断——推断出来的路径也可以传，但如实认识它的性质；拿不准就让 doctor 无参自动发现，输出里 `[auto-discovered]` 标注即 fallback 结果（显式路径无效会 fail-closed 报错，不会退回自动发现）。**critical checks 全过才算安装完成**；⚠️ warning（如 impeccable 版本与实测基线不同、重复安装提示）如实向我汇报即可，但 ✗ critical failure 必须修复后重跑，不能当安装成功。
 
 全部通过后，向我汇报：五个 skill 的安装路径、doctor 体检结果摘要、Chrome 路径（如配置）、以及一句确认——"zedui 安装完成，对你的项目说『用 zedui 做 UI』即可开始"。

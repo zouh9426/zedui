@@ -51,7 +51,7 @@ Phase 2 审查：context 引导 → critique（A/B 隔离评审）→ audit → 
 | `$UUPM_HOME` | `ui-ux-pro-max` | `scripts/search.py` 检索脚本、`data/` 知识库 |
 | `$TASTE_HOME` | `design-taste-frontend` | 营销面生产 |
 | `$ID_HOME` | `interface-design` | 产品面生产 |
-| `$IMP_HOME` | `impeccable` | context 引导 / detector / hook-admin / critique / audit |
+| `$IMP_HOME` | `impeccable` | context 引导 / detect / hooks / critique / audit |
 | `$ZEDUI_HOME` | `zedui`（本 skill 自身） | `scripts/uupm_to_design.py` 桥接脚本、`token_lint.py`、`doctor.py` |
 
 解析结果**显式告诉用户一行**（哪个 skill 在哪个路径、来源是什么）。**来源分两档，如实区分**：① 宿主主动暴露的加载注册表（会话开始的 skill 列表、宿主自带的 skills 管理命令等，带真实路径）——这才是真正的 authoritative；② 按候选目录扫描推断——这只是"按通用约定的最佳推断"，和 doctor 的自动发现同源，不代表宿主一定加载这份。任何一个解析不到：**告知用户缺哪个、请参照项目 README/SETUP 安装**——缺的 skill 在当前任务链上（如要做产品页却缺 interface-design）就停下来等安装；当前任务用不到的（如纯营销项目缺 interface-design）记录后可继续，但路由到它之前必须装好。不要静默跳过或瞎猜路径。
@@ -217,8 +217,11 @@ skill 的内部规则全部是"DESIGN.md 没规定时的默认值"，不是与 D
 ### 2.0 Impeccable 上下文引导（每 session 一次，最先做）
 
 ```bash
-node "$IMP_HOME/scripts/context.mjs" --target <当前页面/组件路径>
+IMP_CLI="$IMP_HOME/scripts/impeccable"
+"$IMP_CLI" context --target <当前页面/组件路径>
 ```
+
+新版统一通过 skill 自带的 `scripts/impeccable` 启动器调用。Windows 无 sh 时用同目录的 `impeccable.cmd`。只有旧版缺少启动器时，才用 Node 调用旧 `context.mjs`、`detect.mjs`（或 `scripts/detector/detect-antipatterns.mjs`）和 `hook-admin.mjs`。
 
 有明确审查目标（页面/组件文件或路由）时**必须传 `--target`**（上游要求，monorepo 下还靠它选定活动项目）；开局全项目体检时可省略。
 
@@ -248,11 +251,11 @@ critique/audit 是判断层；以下机械检查由编排层直接把关。
 detector CLI 实操要点：
 
 ```bash
-node "$IMP_HOME/scripts/detect.mjs" --json <目标文件或目录>
+"$IMP_CLI" detect --json <目标文件或目录>
 ```
 
 - 同时会报约 60 条 slop/quality 规则（AI 味、排版等）；exit code 2 = 有发现。
-- `scripts/detect.mjs` 是上游当前公开入口（facade），`--json`/`--viewport` 等参数全兼容；它不存在时（旧版本）回退内部入口 `scripts/detector/detect-antipatterns.mjs`，再在 `$IMP_HOME` 内搜索实际位置（`hook-admin.mjs` 同理）。
+- 新版 CLI 的 `detect --help` 可查看当前安装支持的参数。
 
 **检测边界（实测确认）**：`design-system-color` 只检查**属性声明处的字面值**（`color: #00C853` 会被抓）；CSS 自定义属性的定义行（`--accent: #xxx`）和 `var()` 引用**不检查**。而且实测**只抓部分属性位置的字面值**——`box-shadow` 值内、部分上下文会漏。另外它有颜色通道容差（±6）——与色板近似的未登记色会被判为色板内静默通过，临界色值需人工复核。**detector 清零后应人工补网**：`grep -nE "#[0-9a-fA-F]{3,8}|rgba?\("` 扫一遍源码，确认没有漏网的色值字面量再交付。注意 exit code 2 = 有 finding，不是运行出错——脚本化处理时别当失败。
 
@@ -264,20 +267,17 @@ python3 "$ZEDUI_HOME/scripts/token_lint.py" <目标文件或目录>
 
 规则：组件层样式里的 padding/margin/gap 字面值必须引用 `var(--space-*)`；定位属性（top/right/bottom/left/inset 系列）只抓绝对长度字面值——百分比定位（`top: 50%` 居中、装饰光晕的 `top: -20%`）是组件内部摆放，不是间距节奏，不报。已 disposition 的合法 finding 用行内注释豁免：在该行加 `/* token-lint-ignore: 理由 */` 即跳过该行（可 grep 审计）；token 定义层（tokens.css 等生成物）豁免。**目标是 exit 0 可信仰**：全绿 = 无未处置 finding，不靠口头记忆。
 
-**c) 浏览器引擎扫描 + 多端视口（有浏览器时必须跑）**：源码级 CLI 只看文本，**看不见计算样式**——间距挤压、实际对比度、触摸目标、CJK 字体回退全部漏检（试点项目漏过一个 padding 被层叠覆盖的 bug，用户肉眼抓到）。同一 CLI 传 URL 即自动启用浏览器引擎（注意 `engines/browser/detect-url.mjs` 是库不是入口，直接跑它什么都不扫）。**浏览器引擎扫全量 DOM，含 hidden 视图**（2026-08 实测：JS 切换的隐藏 tab/视图内的 kicker 也会上报）——覆盖更全是好事，但可见性相关规则在隐藏 DOM 上的 finding 需人工甄别，别误判成默认视图有问题。用法：
+**c) 浏览器引擎扫描 + 多端视口（有浏览器时必须跑）**：源码级 CLI 只看文本，**看不见计算样式**——间距挤压、实际对比度、触摸目标、CJK 字体回退全部漏检（试点项目漏过一个 padding 被层叠覆盖的 bug，用户肉眼抓到）。优先使用宿主的内置浏览器查看真实页面。需要 Impeccable 单独生成计算样式层的扫描结果时，使用当前引擎支持的 URL 扫描，并按上游指引准备隔离浏览器。**浏览器引擎扫全量 DOM，含 hidden 视图**（2026-08 实测：JS 切换的隐藏 tab/视图内的 kicker 也会上报）——覆盖更全是好事，但可见性相关规则在隐藏 DOM 上的 finding 需人工甄别，别误判成默认视图有问题。用法：
 
 ```bash
-# 首次准备：cd "$IMP_HOME" && PUPPETEER_SKIP_DOWNLOAD=1 npm i puppeteer
-# 用系统 Chrome，免去下载 Chromium
-export PUPPETEER_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"  # macOS 示例；其他平台换成对应 Chrome/Chromium 可执行文件路径
-node "$IMP_HOME/scripts/detect.mjs" "file://<页面绝对路径>.html"
+"$IMP_CLI" detect "http://127.0.0.1:<端口>/<页面>"
 ```
 
 **多端视口检查（手机 / 平板 / 桌面）**：detector 没有专门的响应式规则（实测：`--viewport` 参数有效，但固定宽度+无媒体查询的页面在手机视口下也能过扫描——它查不出布局坍缩问题）。所以多端适配检查 = **三档视口各跑一次浏览器引擎 + 每档截图人工审查**：
 
 ```bash
 for vp in 390x844 768x1024 1440x900; do
-  node "$IMP_HOME/scripts/detect.mjs" "file://<页面>.html" --viewport $vp
+  "$IMP_CLI" detect "http://127.0.0.1:<端口>/<页面>" --viewport "$vp"
 done
 ```
 
@@ -293,8 +293,8 @@ detector 的通用 slop 规则**不认识 DESIGN.md**——被 DESIGN.md 批准�
 
 **豁免方式按规则类型分**：
 
-- **有值规则**（`overused-font` 等通用规则）：`hook-admin.mjs ignore-value <rule> "<值>" --reason "..."`。
-- **无值规则**（`cream-palette`、`gray-on-color`、`cramped-padding`、`side-tab` 等）：`ignore-value` 按值写永远匹配不上（实测）。全项目故意决策用 `hook-admin.mjs ignore-rule <id> --reason "..."`；单文件用 `ignore-value <id> "*" --file <路径>`。
+- **有值规则**（`overused-font` 等通用规则）：`"$IMP_CLI" hooks ignore-value <rule> "<值>" --reason "..."`。
+- **无值规则**（`cream-palette`、`gray-on-color`、`cramped-padding`、`side-tab` 等）：`ignore-value` 按值写永远匹配不上（实测）。全项目故意决策用 `"$IMP_CLI" hooks ignore-rule <id> --reason "..."`；单文件用 `"$IMP_CLI" hooks ignore-value <id> "*" --file <路径>`。
 
 **豁免写在哪**：`.impeccable/config.json` 放在**运行 detector / 安装 hook 的那个项目根**——hook 从会话工作目录读配置，不是从被审文件所在目录读（实测踩坑：豁免写进子项目目录，hook 在父目录触发时看不到）。**file 作用域的路径写"相对 hook 工作目录"的形式**；hook 消息里展示的长路径是显示形式不是匹配形式，不确定时两种形式都写进 `files` 数组。
 
@@ -339,9 +339,9 @@ detector 的通用 slop 规则**不认识 DESIGN.md**——被 DESIGN.md 批准�
 | 桥接脚本（UUPM JSON → DESIGN.md；DESIGN.md → 正文同步 + tokens.css） | `$ZEDUI_HOME/scripts/uupm_to_design.py` |
 | 间距/token 字面值 lint | `$ZEDUI_HOME/scripts/token_lint.py` |
 | 环境全链路体检 | `$ZEDUI_HOME/scripts/doctor.py`（优先用 `--skill-home <skill>=<path>` 把五个已解析 HOME 显式传入；无参自动发现只是 fallback） |
-| Impeccable 上下文引导（每 session 一次） | `$IMP_HOME/scripts/context.mjs` |
-| Impeccable detector CLI（公开 facade，源码级 + 浏览器引擎共用） | `$IMP_HOME/scripts/detect.mjs`（旧版回退 `scripts/detector/detect-antipatterns.mjs`） |
-| Impeccable 豁免管理 | `$IMP_HOME/scripts/hook-admin.mjs` |
+| Impeccable 上下文引导（每 session 一次） | `"$IMP_CLI" context` |
+| Impeccable detector CLI | `"$IMP_CLI" detect` |
+| Impeccable 豁免管理 | `"$IMP_CLI" hooks` |
 | Taste skill 完整能力 | `$TASTE_HOME/SKILL.md` |
 | interface-design skill 完整能力 | `$ID_HOME/SKILL.md` |
 | Impeccable skill 完整能力 | `$IMP_HOME/SKILL.md` |
