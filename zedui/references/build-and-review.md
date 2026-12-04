@@ -10,6 +10,8 @@ Implement the actual flow, including its meaningful loading, empty, error, disab
 
 ## Review
 
+A review-only task keeps the project files read-only. Use the installed Impeccable read-only path when it applies, with project persistence skipped. Keep any requested report outside the reviewed source tree or at the destination the user names. Permission or browser limitations go in the evidence notes.
+
 - **Focused** for components and local fixes. Render the affected area. Check targeted states, navigation/focus as relevant, component reuse, token alignment and any impacted responsive widths. Use the project's installed checks. Apply legacy token lint to touched styles when the legacy contract applies.
 - **Full** for a new visual direction, major redesign or important workflow. Compare the chosen direction and current interface on desktop and narrow Web. Review the real task flow, hierarchy, visual specificity, design-system fit, states and accessibility. Use Impeccable critique for design and the relevant parts of audit for responsive behavior, performance, contrast, keyboard or other technical risk.
 
