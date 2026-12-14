@@ -31,7 +31,7 @@ An explicit request to explore UI directions uses [visual exploration](reference
 
 ## Load only the dependencies in that route
 
-Use the host's reported skill path when available, then project-declared installs, then user installs. Match `name:` in SKILL.md and resolve symlinks. For duplicate copies, prefer the actual host-loaded path and distinguish it from inferred disk discovery. For the Codex migration, use the direct library copy when installed, not the old Kimi path. For other hosts follow their project and user paths. Run `scripts/doctor.py` for setup or troubleshooting, not every UI request.
+Use the host's reported skill path when available, then project-declared installs, then user installs. Match `name:` in SKILL.md and resolve symlinks. For duplicate copies, prefer the actual host-loaded path and distinguish it from inferred disk discovery. For the Codex migration, use the direct library copy when installed, not the old Kimi path. For other hosts follow their project and user paths. For setup or troubleshooting, pass known host paths explicitly to `scripts/doctor.py` with one `--skill-home name=<actual-skill-directory>` per dependency. Resolve any duplicate warning against the host before accepting that copy as verified. Skip installation probes during routine UI work.
 
 - **impeccable** — consult `document` and `extract` references for design-system methodology. Keep ZedUI in charge of the approved write. Load `critique` and/or `audit` on the review route; follow the installed version's command protocol.
 - **interface-design** — product tasks, density, hierarchy, states and component construction. Use project DESIGN.md instead of opening an additional system file.
